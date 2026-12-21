@@ -3,7 +3,9 @@ import { placeTradeOrder } from '../lib/firestoreService';
 import { formatINR, formatPrice, round2 } from '../lib/markets';
 import {
   buildOptionChain,
+  formatExpiryDisplay,
   formatStrikeShort,
+  getDailyOptionExpiries,
   type OptionExpiry,
   type OptionStrikeRow,
   type OptionType,
@@ -16,16 +18,11 @@ interface Props {
   onRequireLogin?: () => void;
 }
 
-const EXPIRIES: Array<{ id: OptionExpiry; label: string }> = [
-  { id: '1D', label: 'Daily (1D)' },
-  { id: '7D', label: 'Weekly (7D)' },
-  { id: '30D', label: 'Monthly (30D)' },
-];
-
 const OPTION_LEVERAGE = [1, 2, 5, 10, 20];
 
 export const OptionsChainView: React.FC<Props> = ({ asset, profile, onRequireLogin }) => {
-  const [expiry, setExpiry] = useState<OptionExpiry>('1D');
+  const expiries = useMemo(() => getDailyOptionExpiries(7), []);
+  const [expiry, setExpiry] = useState<OptionExpiry>(() => getDailyOptionExpiries(7)[0]?.id ?? '1D');
   const [selectedStrike, setSelectedStrike] = useState<{ strike: number; type: OptionType } | null>(null);
   const [side, setSide] = useState<OrderSide>('BUY');
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
@@ -139,26 +136,46 @@ export const OptionsChainView: React.FC<Props> = ({ asset, profile, onRequireLog
 
   return (
     <div className="space-y-5">
-      {/* Expiry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#12161c] border border-white/[0.08]">
-          {EXPIRIES.map((exp) => (
-            <button
-              key={exp.id}
-              type="button"
-              onClick={() => setExpiry(exp.id)}
-              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                expiry === exp.id ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
-              }`}
-            >
-              {exp.label}
-            </button>
-          ))}
+      {/* Day-by-Day Expiry Bar (21 Dec, 22 Dec, 23 Dec, ...) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8b95a5]">
+            Expiry Date (Daily)
+          </p>
+          <p className="text-xs text-[#9aa4b2] font-mono tabular-nums">
+            Spot {asset.symbol}: <strong className="text-white">{formatPrice(asset.price, asset.decimals)}</strong>
+          </p>
         </div>
 
-        <p className="text-xs text-[#9aa4b2] font-mono tabular-nums">
-          Spot {asset.symbol}: <strong className="text-white">{formatPrice(asset.price, asset.decimals)}</strong>
-        </p>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          {expiries.map((exp) => {
+            const active = expiry === exp.id;
+            return (
+              <button
+                key={exp.id}
+                type="button"
+                onClick={() => {
+                  setExpiry(exp.id);
+                  setFeedback(null);
+                }}
+                className={`min-h-[48px] px-3.5 rounded-xl border flex flex-col items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#ff6600] border-[#ff6600] text-white'
+                    : 'bg-[#12161c] border-white/[0.08] text-[#cbd5e1] hover:border-white/25 hover:text-white'
+                }`}
+              >
+                <span className="text-xs font-semibold leading-tight">{exp.label}</span>
+                <span
+                  className={`text-[10px] font-mono leading-none mt-1 ${
+                    active ? 'text-white/85' : exp.isDaily ? 'text-[#00c076]' : 'text-[#8b95a5]'
+                  }`}
+                >
+                  {exp.subLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Split: Option Chain + Option Order Ticket */}
@@ -275,7 +292,7 @@ export const OptionsChainView: React.FC<Props> = ({ asset, profile, onRequireLog
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-white/[0.06]">
               <div>
                 <p className={`text-xs font-semibold ${activeSelection.type === 'C' ? 'text-[#10b981]' : 'text-[#ef4444]'}`}>
-                  {activeSelection.type === 'C' ? 'CALL OPTION (CE)' : 'PUT OPTION (PE)'} · {expiry}
+                  {activeSelection.type === 'C' ? 'CALL OPTION (CE)' : 'PUT OPTION (PE)'} · {formatExpiryDisplay(expiry)}
                 </p>
                 <h3 className="font-mono text-base font-semibold text-white mt-0.5">
                   {contractSymbol}

@@ -114,50 +114,56 @@ export default function App() {
     user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
 
-  // Live Binance REST snapshot + WebSocket stream for BTC & all crypto coins (in-memory only, zero Firestore writes)
+  // Live server-proxied crypto quotes (works even when binance.com is blocked in India)
+  // + direct Binance Vision WebSocket enhancer for instant tick updates
   useEffect(() => {
     let liveActive = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let disposed = false;
 
-    const loadSnapshot = async () => {
+    const loadCryptoFromProxy = async () => {
       try {
-        const symbolsParam = encodeURIComponent(JSON.stringify(CRYPTO_LIVE_SYMBOLS));
-        const res = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${symbolsParam}`);
+        const res = await fetch(
+          `/api/market/crypto?symbols=${encodeURIComponent(CRYPTO_LIVE_SYMBOLS.join(','))}`,
+          { cache: 'no-store' }
+        );
         if (!res.ok) return;
-        const rows = (await res.json()) as Array<{
-          symbol: string;
-          lastPrice: string;
-          openPrice: string;
-          highPrice: string;
-          lowPrice: string;
-          priceChangePercent: string;
-          quoteVolume: string;
-        }>;
-        if (!Array.isArray(rows) || disposed) return;
-        const map = new Map(rows.map((r) => [r.symbol, r]));
+        const json = (await res.json()) as {
+          tickers?: Record<
+            string,
+            {
+              symbol: string;
+              price: number;
+              open24h: number;
+              high24h: number;
+              low24h: number;
+              changePct24h: number;
+              quoteVolume: number;
+            }
+          >;
+        };
+        const tickers = json.tickers;
+        if (!tickers || Object.keys(tickers).length === 0 || disposed) return;
         liveActive = true;
         setMarkets((prev) =>
           prev.map((m) => {
-            const r = map.get(m.symbol);
-            if (!r) return m;
-            const price = Number(r.lastPrice);
-            if (!Number.isFinite(price) || price <= 0) return m;
+            const t = tickers[m.symbol];
+            if (!t || !Number.isFinite(t.price) || t.price <= 0) return m;
             return {
               ...m,
-              price,
-              open24h: Number(r.openPrice) || m.open24h,
-              high24h: Number(r.highPrice) || m.high24h,
-              low24h: Number(r.lowPrice) || m.low24h,
-              changePct24h: Number(Number(r.priceChangePercent).toFixed(2)),
-              volumeLabel: formatVolumeCompact(Number(r.quoteVolume)),
-              sparkline: [...m.sparkline.slice(1), price],
+              price: t.price,
+              open24h: t.open24h > 0 ? t.open24h : m.open24h,
+              high24h: t.high24h > 0 ? Math.max(t.high24h, t.price) : m.high24h,
+              low24h: t.low24h > 0 ? Math.min(t.low24h, t.price) : m.low24h,
+              changePct24h: Number.isFinite(t.changePct24h) ? t.changePct24h : m.changePct24h,
+              volumeLabel: t.quoteVolume > 0 ? formatVolumeCompact(t.quoteVolume) : m.volumeLabel,
+              sparkline: [...m.sparkline.slice(1), t.price],
             };
           })
         );
       } catch {
-        // fallback simulator takes over cleanly
+        // fallback WS / tick takes over cleanly
       }
     };
 
@@ -165,7 +171,7 @@ export default function App() {
       if (disposed) return;
       try {
         const streams = CRYPTO_LIVE_SYMBOLS.map((s) => `${s.toLowerCase()}@miniTicker`).join('/');
-        ws = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
+        ws = new WebSocket(`wss://data-stream.binance.vision:9443/stream?streams=${streams}`);
         ws.onopen = () => {
           liveActive = true;
         };
@@ -204,13 +210,12 @@ export default function App() {
           ws?.close();
         };
         ws.onclose = () => {
-          liveActive = false;
           if (!disposed) {
-            reconnectTimer = window.setTimeout(connectWs, 5000);
+            reconnectTimer = window.setTimeout(connectWs, 6000);
           }
         };
       } catch {
-        liveActive = false;
+        // proxy polling continues seamlessly
       }
     };
 
@@ -237,22 +242,29 @@ export default function App() {
       );
     };
 
-    void loadSnapshot();
+    void loadCryptoFromProxy();
     void refreshStocks();
     connectWs();
 
-    const fallbackId = window.setInterval(() => {
-      setMarkets((prev) => tickMarkets(prev, liveActive));
-    }, 2500);
+    const cryptoPollId = window.setInterval(() => {
+      void loadCryptoFromProxy();
+    }, 3000);
 
     const stockInterval = window.setInterval(() => {
       void refreshStocks();
-    }, 15000);
+    }, 10000);
+
+    const fallbackId = window.setInterval(() => {
+      if (!liveActive) {
+        setMarkets((prev) => tickMarkets(prev, false));
+      }
+    }, 3000);
 
     return () => {
       disposed = true;
-      window.clearInterval(fallbackId);
+      window.clearInterval(cryptoPollId);
       window.clearInterval(stockInterval);
+      window.clearInterval(fallbackId);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };

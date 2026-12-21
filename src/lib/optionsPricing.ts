@@ -1,7 +1,19 @@
 import type { MarketAsset } from '../types';
 
 export type OptionType = 'C' | 'P';
-export type OptionExpiry = '1D' | '7D' | '30D';
+/**
+ * Supports daily calendar expiries (e.g. '21DEC', '22DEC', '23DEC')
+ * as well as legacy codes ('1D', '7D', '30D') for previously opened positions.
+ */
+export type OptionExpiry = string;
+
+export interface ExpiryOption {
+  id: string;        // e.g. '21DEC'
+  label: string;     // e.g. '21 Dec'
+  subLabel: string;  // e.g. 'Today', '1D', '2D', '14D', '30D'
+  daysToExpiry: number;
+  isDaily: boolean;
+}
 
 export interface OptionGreeks {
   premium: number;
@@ -22,11 +34,107 @@ export interface OptionStrikeRow {
   put: OptionGreeks;
 }
 
-const EXPIRY_YEARS: Record<OptionExpiry, number> = {
-  '1D': 1 / 365,
-  '7D': 7 / 365,
-  '30D': 30 / 365,
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const MONTHS_MAP: Record<string, number> = {
+  JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
+  JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
 };
+
+function makeDateCode(d: Date): { id: string; label: string } {
+  const day = String(d.getDate()).padStart(2, '0');
+  const monShort = MONTHS_SHORT[d.getMonth()];
+  return {
+    id: `${day}${monShort.toUpperCase()}`,
+    label: `${d.getDate()} ${monShort}`,
+  };
+}
+
+/**
+ * Generates live day-by-day expiries starting today (e.g. 21 Dec, 22 Dec, 23 Dec, ...)
+ * plus bi-weekly and monthly expiries.
+ */
+export function getDailyOptionExpiries(dailyCount = 7): ExpiryOption[] {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Anchor expiry settlement at 17:30 local (Delta Exchange India daily expiry)
+  const items: ExpiryOption[] = [];
+
+  for (let i = 0; i < dailyCount; i++) {
+    const dt = new Date(todayStart);
+    dt.setDate(todayStart.getDate() + i);
+    const { id, label } = makeDateCode(dt);
+
+    const expiryTime = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate(), 17, 30, 0).getTime();
+    let diffDays = (expiryTime - now.getTime()) / (1000 * 60 * 60 * 24);
+    if (i === 0 && diffDays < 0.08) {
+      // Keep minimum ~6h intraday time value for active 0DTE contract pricing
+      diffDays = 0.25;
+    } else if (diffDays < 0.15) {
+      diffDays = Math.max(0.25, i + 0.5);
+    }
+
+    items.push({
+      id,
+      label,
+      subLabel: i === 0 ? 'Today' : `${i}D`,
+      daysToExpiry: Math.max(0.2, Number(diffDays.toFixed(3))),
+      isDaily: true,
+    });
+  }
+
+  // Add Bi-Weekly (14D) and Monthly (30D) expiries
+  for (const offset of [14, 30]) {
+    const dt = new Date(todayStart);
+    dt.setDate(todayStart.getDate() + offset);
+    const { id, label } = makeDateCode(dt);
+    if (!items.some((x) => x.id === id)) {
+      items.push({
+        id,
+        label,
+        subLabel: `${offset}D`,
+        daysToExpiry: offset,
+        isDaily: false,
+      });
+    }
+  }
+
+  return items;
+}
+
+export function formatExpiryDisplay(expiry: OptionExpiry): string {
+  const m = expiry.match(/^(\d{2})([A-Z]{3})$/);
+  if (m) {
+    const monIdx = MONTHS_MAP[m[2]];
+    if (monIdx !== undefined) {
+      return `${Number(m[1])} ${MONTHS_SHORT[monIdx]}`;
+    }
+  }
+  return expiry;
+}
+
+function getExpiryYears(expiry: OptionExpiry): number {
+  if (expiry === '1D') return 1 / 365;
+  if (expiry === '7D') return 7 / 365;
+  if (expiry === '30D') return 30 / 365;
+
+  const match = expiry.match(/^(\d{2})([A-Z]{3})$/);
+  if (match) {
+    const day = Number(match[1]);
+    const month = MONTHS_MAP[match[2]];
+    if (month !== undefined && day >= 1 && day <= 31) {
+      const now = new Date();
+      let target = new Date(now.getFullYear(), month, day, 17, 30, 0);
+      // Handle year rollover (e.g. Dec 21 looking at Jan 04)
+      if (target.getTime() < now.getTime() - 1000 * 60 * 60 * 24 * 180) {
+        target = new Date(now.getFullYear() + 1, month, day, 17, 30, 0);
+      }
+      const diffDays = (target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
+      return Math.max(0.22 / 365, diffDays / 365);
+    }
+  }
+
+  return 1 / 365;
+}
 
 function normalCdf(x: number): number {
   const a1 = 0.254829592;
@@ -52,13 +160,18 @@ export function getBaseTicker(symbol: string): string {
 
 export function getStrikeStep(spot: number): number {
   if (spot >= 50000) return 1000;
-  if (spot >= 10000) return 500;
+  if (spot >= 20000) return 500;
+  if (spot >= 10000) return 250;
   if (spot >= 2000) return 50;
+  if (spot >= 1000) return 25;
   if (spot >= 500) return 10;
   if (spot >= 100) return 5;
-  if (spot >= 10) return 1;
-  if (spot >= 1) return 0.1;
-  return 0.01;
+  if (spot >= 25) return 1;
+  if (spot >= 5) return 0.25;
+  if (spot >= 1) return 0.05;
+  if (spot >= 0.2) return 0.02;
+  if (spot >= 0.05) return 0.005;
+  return 0.002;
 }
 
 export function formatStrikeShort(strike: number): string {
@@ -69,7 +182,7 @@ export function formatStrikeShort(strike: number): string {
 
 /**
  * Generates compact option contract symbol strictly <= 24 chars for Firestore validation.
- * Example: BTC-C-90000-7D, SOL-P-195-1D, DOGE-C-0.34-1D
+ * Examples: BTC-C-45000-21DEC, ETH-P-1500-22DEC, DOGE-C-0.05-23DEC
  */
 export function buildOptionSymbol(
   underlyingSymbol: string,
@@ -85,7 +198,7 @@ export function buildOptionSymbol(
 export function parseOptionSymbol(
   symbol: string
 ): { base: string; type: OptionType; strike: number; expiry: OptionExpiry } | null {
-  const match = symbol.match(/^([A-Z0-9]+)-([CP])-([0-9.]+)-(1D|7D|30D)$/);
+  const match = symbol.match(/^([A-Z0-9]+)-([CP])-([0-9.]+)-((?:1D|7D|30D)|\d{2}[A-Z]{3})$/);
   if (!match) return null;
   const strike = Number(match[3]);
   if (!Number.isFinite(strike) || strike <= 0) return null;
@@ -119,11 +232,10 @@ export function priceBlackScholesOption(
   type: OptionType,
   underlyingSymbol: string
 ): OptionGreeks {
-  const T = EXPIRY_YEARS[expiry];
+  const T = getExpiryYears(expiry);
   const r = 0.05;
   const baseVol = getBaseVolatility(underlyingSymbol);
   const moneyness = Math.log(Math.max(0.0001, spot) / Math.max(0.0001, strike));
-  // Subtle volatility smile for OTM options
   const sigma = Math.min(1.6, Math.max(0.12, baseVol + Math.abs(moneyness) * 0.45));
   const sqrtT = Math.sqrt(T);
 
@@ -151,7 +263,7 @@ export function priceBlackScholesOption(
   }
 
   const gamma = normalPdf(d1) / Math.max(0.0001, spot * sigma * sqrtT);
-  const minFloor = spot < 1 ? 0.0005 : spot < 50 ? 0.01 : 0.25;
+  const minFloor = spot < 0.2 ? 0.0002 : spot < 1 ? 0.0005 : spot < 50 ? 0.01 : 0.25;
   const premium = Math.max(minFloor, rawPremium);
   const decimals = spot < 1 ? 4 : spot < 100 ? 3 : 2;
   const round = (v: number) => Number(v.toFixed(decimals));
@@ -196,7 +308,7 @@ export function buildOptionChain(
 
 /**
  * Resolves the live mark price for either a spot/perp symbol (e.g. BTCUSDT)
- * OR an option contract symbol (e.g. BTC-C-90000-7D) anchored to live underlying spot.
+ * OR an option contract symbol (e.g. BTC-C-45000-21DEC) anchored to live underlying spot.
  */
 export function resolveMarkPrice(
   symbol: string,

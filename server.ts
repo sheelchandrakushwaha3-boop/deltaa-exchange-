@@ -96,6 +96,177 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
+  // Short-lived in-memory cache for live crypto quotes (prevents upstream throttling)
+  let cryptoCache: { ts: number; tickers: Record<string, {
+    symbol: string;
+    price: number;
+    open24h: number;
+    high24h: number;
+    low24h: number;
+    changePct24h: number;
+    quoteVolume: number;
+  }> } = { ts: 0, tickers: {} };
+
+  const DEFAULT_CRYPTO_SYMBOLS = [
+    'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
+    'DOGEUSDT', 'AVAXUSDT', 'ADAUSDT', 'LINKUSDT', 'DOTUSDT',
+  ];
+
+  app.get('/api/market/crypto', async (req, res) => {
+    const raw = typeof req.query.symbols === 'string' ? req.query.symbols : '';
+    const requested = raw
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^[A-Z0-9]{4,16}$/.test(s))
+      .slice(0, 30);
+    const symbols = requested.length > 0 ? requested : DEFAULT_CRYPTO_SYMBOLS;
+
+    const now = Date.now();
+    const hasAllCached = symbols.every((s) => cryptoCache.tickers[s]);
+    if (now - cryptoCache.ts < 1500 && hasAllCached) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ source: 'live-cache', updatedAt: cryptoCache.ts, tickers: cryptoCache.tickers });
+      return;
+    }
+
+    const encoded = encodeURIComponent(JSON.stringify(symbols));
+    const endpoints = [
+      `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encoded}`,
+      `https://api.binance.com/api/v3/ticker/24hr?symbols=${encoded}`,
+    ];
+
+    for (const url of endpoints) {
+      try {
+        const r = await fetch(url, {
+          headers: YAHOO_HEADERS,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!r.ok) continue;
+        const rows = (await r.json()) as Array<{
+          symbol: string;
+          lastPrice: string;
+          openPrice: string;
+          highPrice: string;
+          lowPrice: string;
+          priceChangePercent: string;
+          quoteVolume: string;
+        }>;
+        if (!Array.isArray(rows) || rows.length === 0) continue;
+
+        const next: typeof cryptoCache.tickers = { ...cryptoCache.tickers };
+        for (const row of rows) {
+          const price = Number(row.lastPrice);
+          if (!row.symbol || !Number.isFinite(price) || price <= 0) continue;
+          next[row.symbol] = {
+            symbol: row.symbol,
+            price,
+            open24h: Number(row.openPrice) || price,
+            high24h: Number(row.highPrice) || price,
+            low24h: Number(row.lowPrice) || price,
+            changePct24h: Number(Number(row.priceChangePercent || 0).toFixed(2)),
+            quoteVolume: Number(row.quoteVolume) || 0,
+          };
+        }
+        cryptoCache = { ts: Date.now(), tickers: next };
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ source: 'binance-live', updatedAt: cryptoCache.ts, tickers: next });
+        return;
+      } catch {
+        // try next live provider
+      }
+    }
+
+    // Fallback: Delta Exchange India public live tickers API
+    try {
+      const dr = await fetch('https://api.india.delta.exchange/v2/tickers', {
+        headers: YAHOO_HEADERS,
+        signal: AbortSignal.timeout(4500),
+      });
+      if (dr.ok) {
+        const dj = (await dr.json()) as {
+          result?: Array<{
+            symbol?: string;
+            mark_price?: string | number;
+            close?: string | number;
+            open?: string | number;
+            mark_high_24h?: string | number;
+            mark_low_24h?: string | number;
+            turnover_usd?: string | number;
+          }>;
+        };
+        const rows = dj.result ?? [];
+        const next: typeof cryptoCache.tickers = { ...cryptoCache.tickers };
+        for (const row of rows) {
+          const sym = String(row.symbol || '').toUpperCase();
+          if (!sym.endsWith('USD')) continue;
+          const mapped = `${sym}T`; // e.g., BTCUSD -> BTCUSDT
+          if (!symbols.includes(mapped)) continue;
+          const price = Number(row.mark_price ?? row.close ?? 0);
+          if (!Number.isFinite(price) || price <= 0) continue;
+          const open = Number(row.open ?? price) || price;
+          const changePct24h = open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0;
+          next[mapped] = {
+            symbol: mapped,
+            price,
+            open24h: open,
+            high24h: Number(row.mark_high_24h ?? price) || price,
+            low24h: Number(row.mark_low_24h ?? price) || price,
+            changePct24h,
+            quoteVolume: Number(row.turnover_usd ?? 0) || 0,
+          };
+        }
+        if (Object.keys(next).length > 0) {
+          cryptoCache = { ts: Date.now(), tickers: next };
+          res.setHeader('Cache-Control', 'no-store');
+          res.json({ source: 'delta-live', updatedAt: cryptoCache.ts, tickers: next });
+          return;
+        }
+      }
+    } catch {
+      // return cached snapshot if available
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ source: 'cache', updatedAt: cryptoCache.ts, tickers: cryptoCache.tickers });
+  });
+
+  app.get('/api/market/crypto-klines', async (req, res) => {
+    const symbol = typeof req.query.symbol === 'string' ? req.query.symbol.trim().toUpperCase() : '';
+    const interval = typeof req.query.interval === 'string' ? req.query.interval.trim() : '15m';
+    const limitNum = Math.min(120, Math.max(10, Number(req.query.limit) || 48));
+    if (!/^[A-Z0-9]{4,16}$/.test(symbol)) {
+      res.json({ candles: [] });
+      return;
+    }
+    const allowedIntervals = new Set(['1m', '5m', '15m', '1h', '1d']);
+    const safeInterval = allowedIntervals.has(interval) ? interval : '15m';
+    const endpoints = [
+      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${safeInterval}&limit=${limitNum}`,
+      `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${safeInterval}&limit=${limitNum}`,
+    ];
+    for (const url of endpoints) {
+      try {
+        const r = await fetch(url, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(4000) });
+        if (!r.ok) continue;
+        const rows = (await r.json()) as Array<[number, string, string, string, string, string]>;
+        if (!Array.isArray(rows) || rows.length === 0) continue;
+        const candles = rows.map((row) => ({
+          time: Number(row[0]),
+          open: Number(row[1]),
+          high: Number(row[2]),
+          low: Number(row[3]),
+          close: Number(row[4]),
+          volume: Number(row[5]),
+        }));
+        res.json({ candles });
+        return;
+      } catch {
+        // try next endpoint
+      }
+    }
+    res.json({ candles: [] });
+  });
+
   // Live global search across US stocks, global indices, Indian equities, and commodities
   app.get('/api/market/search', async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
