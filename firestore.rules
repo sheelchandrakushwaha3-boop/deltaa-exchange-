@@ -1,0 +1,638 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    // Strict Admin gate: verified email only (case-insensitive)
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'indrashtraa@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isValidDataImageOrEmpty(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val == '' || val.matches('^data:image\\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Standalone, safe on both create & update)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, pathUid) {
+      return data.keys().hasAll([
+          'uid',
+          'clientId',
+          'email',
+          'contactEmail',
+          'displayName',
+          'mobile',
+          'balance',
+          'accountStatus',
+          'kycStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'clientId',
+          'email',
+          'contactEmail',
+          'displayName',
+          'mobile',
+          'photoURL',
+          'balance',
+          'accountStatus',
+          'kycStatus',
+          'kycSubmittedAt',
+          'kycVerifiedAt',
+          'lastTxKind',
+          'lastRefId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == pathUid && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() >= 4 && data.clientId.size() <= 24 && data.clientId.matches('^[A-Z0-9\\-]+$')
+        && data.email is string && data.email.size() <= 160
+        && data.contactEmail is string && data.contactEmail.size() <= 160
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.mobile is string && data.mobile.size() <= 24
+        && isValidOptionalString(data, 'photoURL', 512)
+        && data.balance is number && data.balance >= 0 && data.balance <= 10000000000
+        && data.accountStatus in ['ACTIVE', 'SUSPENDED']
+        && data.kycStatus in ['NOT_SUBMITTED', 'PENDING', 'VERIFIED', 'REJECTED']
+        && isValidOptionalTimestamp(data, 'kycSubmittedAt')
+        && isValidOptionalTimestamp(data, 'kycVerifiedAt')
+        && (!('lastTxKind' in data) || data.lastTxKind in [
+          'NONE',
+          'POSITION_OPEN',
+          'POSITION_CLOSE',
+          'ORDER_OPEN',
+          'ORDER_CANCEL',
+          'WITHDRAWAL',
+          'DEPOSIT_APPROVED',
+          'ADMIN_CREDIT',
+          'ADMIN_DEBIT'
+        ])
+        && isValidOptionalString(data, 'lastRefId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentConfig(data) {
+      return data.keys().hasAll(['upiId', 'payeeName', 'qrDataUrl', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['upiId', 'payeeName', 'qrDataUrl', 'updatedAt', 'updatedBy'])
+        && data.upiId is string && data.upiId.size() <= 120
+        && data.payeeName is string && data.payeeName.size() <= 120
+        && isValidDataImageOrEmpty(data.qrDataUrl, 300000)
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidKycDocs(data, pathUid) {
+      return data.keys().hasAll(['uid', 'idDocDataUrl', 'selfieDataUrl', 'idDocName', 'selfieName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'idDocDataUrl', 'selfieDataUrl', 'idDocName', 'selfieName', 'updatedAt'])
+        && data.uid is string && data.uid == pathUid && isValidId(data.uid)
+        && isValidDataImageOrEmpty(data.idDocDataUrl, 300000)
+        && isValidDataImageOrEmpty(data.selfieDataUrl, 300000)
+        && data.idDocName is string && data.idDocName.size() <= 120
+        && data.selfieName is string && data.selfieName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDepositRequest(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'clientId', 'clientName', 'clientEmail',
+          'amount', 'utr', 'upiUsed', 'status', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'clientId', 'clientName', 'clientEmail',
+          'amount', 'utr', 'upiUsed', 'status', 'note', 'createdAt', 'updatedAt', 'processedAt'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() <= 24
+        && data.clientName is string && data.clientName.size() <= 120
+        && data.clientEmail is string && data.clientEmail.size() <= 160
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.utr is string && data.utr.size() >= 4 && data.utr.size() <= 64
+        && data.upiUsed is string && data.upiUsed.size() <= 120
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidOptionalTimestamp(data, 'processedAt');
+    }
+
+    function isValidWithdrawalRequest(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'clientId', 'clientName', 'amount',
+          'payoutMethod', 'payoutDestination', 'status', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'clientId', 'clientName', 'amount',
+          'payoutMethod', 'payoutDestination', 'status', 'note', 'createdAt', 'updatedAt', 'processedAt'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() <= 24
+        && data.clientName is string && data.clientName.size() <= 120
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.payoutMethod in ['UPI', 'BANK']
+        && data.payoutDestination is string && data.payoutDestination.size() >= 3 && data.payoutDestination.size() <= 200
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidOptionalTimestamp(data, 'processedAt');
+    }
+
+    function isValidWalletTransaction(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'type', 'direction', 'amount', 'balanceAfter', 'note', 'createdAt', 'createdBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'type', 'direction', 'amount', 'balanceAfter', 'note', 'createdAt', 'createdBy'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.type in [
+          'DEPOSIT',
+          'WITHDRAWAL',
+          'WITHDRAWAL_REFUND',
+          'ADMIN_CREDIT',
+          'ADMIN_DEBIT',
+          'TRADE_MARGIN',
+          'TRADE_PNL',
+          'ORDER_RELEASE'
+        ]
+        && data.direction in ['CREDIT', 'DEBIT']
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000000
+        && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 10000000000
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    function isValidPosition(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'clientId', 'symbol', 'side', 'orderType',
+          'margin', 'leverage', 'notional', 'quantity', 'entryPrice',
+          'closePrice', 'realizedPnl', 'status', 'placedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'clientId', 'symbol', 'side', 'orderType',
+          'margin', 'leverage', 'notional', 'quantity', 'entryPrice',
+          'closePrice', 'realizedPnl', 'status', 'placedBy', 'createdAt', 'updatedAt', 'closedAt'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() <= 24
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24
+        && data.side in ['BUY', 'SELL']
+        && data.orderType in ['MARKET', 'LIMIT']
+        && data.margin is number && data.margin > 0 && data.margin <= 100000000
+        && data.leverage is number && data.leverage >= 1 && data.leverage <= 100
+        && data.notional is number && data.notional > 0 && data.notional <= 10000000000
+        && data.quantity is number && data.quantity > 0
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.closePrice is number && data.closePrice >= 0
+        && data.realizedPnl is number
+        && data.status in ['OPEN', 'CLOSED']
+        && data.placedBy in ['CLIENT', 'ADMIN']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidOptionalTimestamp(data, 'closedAt');
+    }
+
+    function isValidOrder(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'clientId', 'symbol', 'side', 'orderType', 'limitPrice',
+          'margin', 'leverage', 'notional', 'quantity', 'status', 'placedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'clientId', 'symbol', 'side', 'orderType', 'limitPrice',
+          'margin', 'leverage', 'notional', 'quantity', 'status', 'placedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() <= 24
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24
+        && data.side in ['BUY', 'SELL']
+        && data.orderType == 'LIMIT'
+        && data.limitPrice is number && data.limitPrice > 0
+        && data.margin is number && data.margin > 0 && data.margin <= 100000000
+        && data.leverage is number && data.leverage >= 1 && data.leverage <= 100
+        && data.notional is number && data.notional > 0 && data.notional <= 10000000000
+        && data.quantity is number && data.quantity > 0
+        && data.status in ['OPEN', 'FILLED', 'CANCELLED']
+        && data.placedBy in ['CLIENT', 'ADMIN']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeHistory(data, pathId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'clientId', 'positionId', 'symbol', 'side', 'action',
+          'orderType', 'price', 'quantity', 'margin', 'leverage', 'notional', 'pnl', 'executedBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'clientId', 'positionId', 'symbol', 'side', 'action',
+          'orderType', 'price', 'quantity', 'margin', 'leverage', 'notional', 'pnl', 'executedBy', 'createdAt'
+        ])
+        && data.id is string && data.id == pathId && isValidId(data.id)
+        && data.uid is string && isValidId(data.uid)
+        && data.clientId is string && data.clientId.size() <= 24
+        && data.positionId is string && data.positionId.size() <= 128
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24
+        && data.side in ['BUY', 'SELL']
+        && data.action in ['OPEN', 'CLOSE']
+        && data.orderType in ['MARKET', 'LIMIT']
+        && data.price is number && data.price > 0
+        && data.quantity is number && data.quantity > 0
+        && data.margin is number && data.margin >= 0
+        && data.leverage is number && data.leverage >= 1 && data.leverage <= 100
+        && data.notional is number && data.notional > 0
+        && data.pnl is number
+        && data.executedBy in ['CLIENT', 'ADMIN']
+        && data.createdAt is timestamp;
+    }
+
+    // Helper: Verify atomic order cancellation refund
+    function isValidOrderCancelCredit(uid) {
+      let refId = incoming().lastRefId;
+      let pre = get(/databases/$(database)/documents/orders/$(refId)).data;
+      let post = getAfter(/databases/$(database)/documents/orders/$(refId)).data;
+      return isValidId(refId)
+        && incoming().lastTxKind == 'ORDER_CANCEL'
+        && pre.uid == uid
+        && pre.status == 'OPEN'
+        && post.status == 'CANCELLED'
+        && math.abs(incoming().balance - (existing().balance + pre.margin)) <= 0.05;
+    }
+
+    // Helper: Verify atomic position close settlement
+    function isValidPositionCloseSettlement(uid) {
+      let refId = incoming().lastRefId;
+      let pre = get(/databases/$(database)/documents/positions/$(refId)).data;
+      let post = getAfter(/databases/$(database)/documents/positions/$(refId)).data;
+      let payout = (post.margin + post.realizedPnl) > 0 ? (post.margin + post.realizedPnl) : 0;
+      return isValidId(refId)
+        && incoming().lastTxKind == 'POSITION_CLOSE'
+        && pre.uid == uid
+        && pre.status == 'OPEN'
+        && post.status == 'CLOSED'
+        && payout <= pre.margin * 20
+        && math.abs(incoming().balance - (existing().balance + payout)) <= 0.05;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{uid} — Profile, Wallet Balance, Status, KYC
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      // Strict PII protection: only Admin can list users
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().balance == 0
+            && incoming().accountStatus == 'ACTIVE'
+            && incoming().kycStatus == 'NOT_SUBMITTED'
+            && incoming().email == request.auth.token.email
+          )
+        );
+
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid) && (
+              // Action 1: Update contact profile (Mobile & Mail ID)
+              incoming().diff(existing()).affectedKeys().hasOnly(['contactEmail', 'mobile', 'updatedAt'])
+              // Action 2: Submit KYC verification
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['kycStatus', 'kycSubmittedAt', 'updatedAt'])
+                && existing().kycStatus in ['NOT_SUBMITTED', 'REJECTED']
+                && incoming().kycStatus == 'PENDING'
+                && incoming().kycSubmittedAt == request.time
+              )
+              // Action 3: Auto-verify KYC strictly after 10 minutes
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['kycStatus', 'kycVerifiedAt', 'updatedAt'])
+                && existing().kycStatus == 'PENDING'
+                && existing().kycSubmittedAt is timestamp
+                && request.time >= existing().kycSubmittedAt + duration.value(10, 'm')
+                && incoming().kycStatus == 'VERIFIED'
+                && incoming().kycVerifiedAt == request.time
+              )
+              // Action 4: Wallet debit for trade margin, limit order, or withdrawal
+              || (
+                existing().accountStatus == 'ACTIVE'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxKind', 'lastRefId', 'updatedAt'])
+                && incoming().lastTxKind in ['POSITION_OPEN', 'ORDER_OPEN', 'WITHDRAWAL']
+                && incoming().balance >= 0
+                && incoming().balance < existing().balance
+              )
+              // Action 5: Atomic order cancel margin refund
+              || (
+                existing().accountStatus == 'ACTIVE'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxKind', 'lastRefId', 'updatedAt'])
+                && isValidOrderCancelCredit(uid)
+              )
+              // Action 6: Atomic position close settlement
+              || (
+                existing().accountStatus == 'ACTIVE'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxKind', 'lastRefId', 'updatedAt'])
+                && isValidPositionCloseSettlement(uid)
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      // Per-client payment override (Admin write only, owner/Admin read)
+      match /payment/{docId} {
+        allow get: if isValidId(uid) && isValidId(docId) && docId == 'override' && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(uid) && isValidId(docId) && docId == 'override'
+          && isAdmin()
+          && isValidPaymentConfig(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(docId) && docId == 'override' && isAdmin();
+      }
+
+      // Private KYC documents (Owner/Admin read & write)
+      match /kyc/{docId} {
+        allow get: if isValidId(uid) && isValidId(docId) && docId == 'docs' && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(uid) && isValidId(docId) && docId == 'docs'
+          && (isOwner(uid) || isAdmin())
+          && isValidKycDocs(incoming(), uid)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(docId) && docId == 'docs' && isAdmin();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /payment_config/global — Global Admin UPI & QR Setup
+    // -------------------------------------------------------------------------
+    match /payment_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'global' && isVerifiedUser();
+      allow list: if false;
+      allow create, update: if isValidId(configId) && configId == 'global'
+        && isAdmin()
+        && isValidPaymentConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && configId == 'global' && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /deposit_requests/{requestId}
+    // -------------------------------------------------------------------------
+    match /deposit_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidDepositRequest(incoming(), requestId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidDepositRequest(incoming(), requestId)
+        && incoming().uid == existing().uid
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt', 'processedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /withdrawal_requests/{requestId}
+    // -------------------------------------------------------------------------
+    match /withdrawal_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidWithdrawalRequest(incoming(), requestId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().uid == request.auth.uid
+            && incoming().status == 'PENDING'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance >= incoming().amount
+          )
+        );
+
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidWithdrawalRequest(incoming(), requestId)
+        && incoming().uid == existing().uid
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt', 'processedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /wallet_transactions/{txId} — Immutable Ledger
+    // -------------------------------------------------------------------------
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidWalletTransaction(incoming(), txId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().uid == request.auth.uid
+            && incoming().createdBy == request.auth.uid
+            && incoming().type in ['WITHDRAWAL', 'TRADE_MARGIN', 'TRADE_PNL', 'ORDER_RELEASE']
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /positions/{positionId}
+    // -------------------------------------------------------------------------
+    match /positions/{positionId} {
+      allow get: if isValidId(positionId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(positionId)
+        && isVerifiedUser()
+        && isValidPosition(incoming(), positionId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'OPEN'
+        && (
+          (isAdmin() && incoming().placedBy in ['CLIENT', 'ADMIN'])
+          || (
+            incoming().uid == request.auth.uid
+            && incoming().placedBy == 'CLIENT'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE'
+          )
+        );
+
+      allow update: if isValidId(positionId)
+        && isVerifiedUser()
+        && isValidPosition(incoming(), positionId)
+        && incoming().uid == existing().uid
+        && incoming().clientId == existing().clientId
+        && incoming().symbol == existing().symbol
+        && incoming().side == existing().side
+        && incoming().margin == existing().margin
+        && incoming().leverage == existing().leverage
+        && incoming().entryPrice == existing().entryPrice
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().uid == request.auth.uid
+            && existing().status == 'OPEN'
+            && incoming().status == 'CLOSED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closePrice', 'realizedPnl', 'closedAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /orders/{orderId}
+    // -------------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidOrder(incoming(), orderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'OPEN'
+        && (
+          (isAdmin() && incoming().placedBy in ['CLIENT', 'ADMIN'])
+          || (
+            incoming().uid == request.auth.uid
+            && incoming().placedBy == 'CLIENT'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE'
+          )
+        );
+
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidOrder(incoming(), orderId)
+        && incoming().uid == existing().uid
+        && incoming().clientId == existing().clientId
+        && incoming().symbol == existing().symbol
+        && incoming().side == existing().side
+        && incoming().limitPrice == existing().limitPrice
+        && incoming().margin == existing().margin
+        && incoming().leverage == existing().leverage
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().uid == request.auth.uid
+            && existing().status == 'OPEN'
+            && incoming().status in ['CANCELLED', 'FILLED']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /trades/{tradeId} — Immutable Executed Trade History
+    // -------------------------------------------------------------------------
+    match /trades/{tradeId} {
+      allow get: if isValidId(tradeId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(tradeId)
+        && isVerifiedUser()
+        && isValidTradeHistory(incoming(), tradeId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (incoming().uid == request.auth.uid && incoming().executedBy == 'CLIENT')
+        );
+
+      allow update, delete: if false;
+    }
+  }
+}

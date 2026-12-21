@@ -1,0 +1,6 @@
+{
+  "name": "Deltaa Exchange",
+  "description": "Mobile-first trading terminal PWA with multi-asset markets, leveraged trading, UPI deposits, KYC verification, and admin control panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

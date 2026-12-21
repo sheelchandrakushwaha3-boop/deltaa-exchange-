@@ -1,0 +1,657 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated client profile, contact details, wallet balance, KYC status, and account status.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "balance": {
+          "type": "number"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED"]
+        },
+        "kycStatus": {
+          "type": "string",
+          "enum": ["NOT_SUBMITTED", "PENDING", "VERIFIED", "REJECTED"]
+        },
+        "kycSubmittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kycVerifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastTxKind": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "POSITION_OPEN",
+            "POSITION_CLOSE",
+            "ORDER_OPEN",
+            "ORDER_CANCEL",
+            "WITHDRAWAL",
+            "DEPOSIT_APPROVED",
+            "ADMIN_CREDIT",
+            "ADMIN_DEBIT"
+          ]
+        },
+        "lastRefId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "clientId",
+        "email",
+        "contactEmail",
+        "displayName",
+        "mobile",
+        "balance",
+        "accountStatus",
+        "kycStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Global or per-client UPI ID, payee name, and custom QR image override.",
+      "type": "object",
+      "properties": {
+        "upiId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "payeeName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "qrDataUrl": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["upiId", "payeeName", "qrDataUrl", "updatedAt", "updatedBy"]
+    },
+    "KycDocs": {
+      "title": "KycDocs",
+      "description": "Compressed KYC ID proof and selfie images uploaded by a client.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idDocDataUrl": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "selfieDataUrl": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "idDocName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "selfieName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "idDocDataUrl", "selfieDataUrl", "idDocName", "selfieName", "updatedAt"]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "Client UPI deposit request tracked by UTR/reference code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "clientEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number"
+        },
+        "utr": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "upiUsed": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "clientId",
+        "clientName",
+        "clientEmail",
+        "amount",
+        "utr",
+        "upiUsed",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Client payout/withdrawal request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "payoutMethod": {
+          "type": "string",
+          "enum": ["UPI", "BANK"]
+        },
+        "payoutDestination": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "clientId",
+        "clientName",
+        "amount",
+        "payoutMethod",
+        "payoutDestination",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable wallet balance ledger record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "DEPOSIT",
+            "WITHDRAWAL",
+            "WITHDRAWAL_REFUND",
+            "ADMIN_CREDIT",
+            "ADMIN_DEBIT",
+            "TRADE_MARGIN",
+            "TRADE_PNL",
+            "ORDER_RELEASE"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["CREDIT", "DEBIT"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "balanceAfter": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "type",
+        "direction",
+        "amount",
+        "balanceAfter",
+        "note",
+        "createdAt",
+        "createdBy"
+      ]
+    },
+    "Position": {
+      "title": "Position",
+      "description": "Open or closed leveraged trading position.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["MARKET", "LIMIT"]
+        },
+        "margin": {
+          "type": "number"
+        },
+        "leverage": {
+          "type": "number"
+        },
+        "notional": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "closePrice": {
+          "type": "number"
+        },
+        "realizedPnl": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "CLOSED"]
+        },
+        "placedBy": {
+          "type": "string",
+          "enum": ["CLIENT", "ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "clientId",
+        "symbol",
+        "side",
+        "orderType",
+        "margin",
+        "leverage",
+        "notional",
+        "quantity",
+        "entryPrice",
+        "closePrice",
+        "realizedPnl",
+        "status",
+        "placedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pending, filled, or cancelled limit order.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["LIMIT"]
+        },
+        "limitPrice": {
+          "type": "number"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "leverage": {
+          "type": "number"
+        },
+        "notional": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "FILLED", "CANCELLED"]
+        },
+        "placedBy": {
+          "type": "string",
+          "enum": ["CLIENT", "ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "clientId",
+        "symbol",
+        "side",
+        "orderType",
+        "limitPrice",
+        "margin",
+        "leverage",
+        "notional",
+        "quantity",
+        "status",
+        "placedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TradeHistory": {
+      "title": "TradeHistory",
+      "description": "Immutable executed trade history record for BUY and SELL executions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "positionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["OPEN", "CLOSE"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["MARKET", "LIMIT"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "leverage": {
+          "type": "number"
+        },
+        "notional": {
+          "type": "number"
+        },
+        "pnl": {
+          "type": "number"
+        },
+        "executedBy": {
+          "type": "string",
+          "enum": ["CLIENT", "ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "clientId",
+        "positionId",
+        "symbol",
+        "side",
+        "action",
+        "orderType",
+        "price",
+        "quantity",
+        "margin",
+        "leverage",
+        "notional",
+        "pnl",
+        "executedBy",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated client profile, contact details, wallet balance, KYC and account status."
+    },
+    "/users/{uid}/payment/override": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Admin-managed per-client UPI ID and custom QR override."
+    },
+    "/users/{uid}/kyc/docs": {
+      "schema": { "$ref": "#/entities/KycDocs" },
+      "description": "Client-uploaded KYC ID proof and selfie compressed image data."
+    },
+    "/payment_config/global": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Global Admin UPI payment configuration and QR image."
+    },
+    "/deposit_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/DepositRequest" },
+      "description": "Client UPI deposit submissions awaiting admin approval or rejection."
+    },
+    "/withdrawal_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Client withdrawal/payout requests processed within 24 hours."
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable wallet transaction audit ledger."
+    },
+    "/positions/{positionId}": {
+      "schema": { "$ref": "#/entities/Position" },
+      "description": "Open and closed leveraged trading positions."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Open, filled, and cancelled limit orders."
+    },
+    "/trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/TradeHistory" },
+      "description": "Immutable trade execution history for BUY/SELL trades."
+    }
+  }
+}
