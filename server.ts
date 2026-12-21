@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -261,9 +262,40 @@ async function startServer() {
 
   if (IS_PROD) {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const baseIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf-8')
+      : '';
+
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res) => {
+      if (!baseIndexHtml) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+      const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const safeHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost) ? rawHost : '';
+      const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+      const safeProto = rawProto === 'http' ? 'http' : 'https';
+      const envAppUrl = (process.env.APP_URL || '').replace(/\/+$/, '');
+      const origin = /^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(envAppUrl)
+        ? envAppUrl
+        : safeHost
+          ? `${safeProto}://${safeHost}`
+          : '';
+
+      let html = baseIndexHtml;
+      if (origin) {
+        const ogImg = `${origin}/og-banner.jpg`;
+        const canonical = `${origin}/`;
+        html = html
+          .replace(/content="\/og-banner\.jpg"/g, `content="${ogImg}"`)
+          .replace(
+            '</head>',
+            `  <meta property="og:url" content="${canonical}" />\n  <link rel="canonical" href="${canonical}" />\n  </head>`
+          );
+      }
+      res.status(200).type('html').send(html);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');

@@ -276,9 +276,9 @@ export const WalletView: React.FC<Props> = ({
             {!effectiveQrImage && !effectiveUpiId ? (
               <div className="rounded-xl bg-[#0b0e11] border border-white/[0.06] p-8 text-center space-y-2">
                 <QrCode className="w-8 h-8 text-[#6e7787] mx-auto" />
-                <p className="text-sm font-medium text-white">Payment details not configured</p>
+                <p className="text-sm font-medium text-white">Payment details unavailable</p>
                 <p className="text-xs text-[#8b95a5]">
-                  Please check back shortly or contact your desk administrator for an active UPI ID or QR code.
+                  Payment details are currently being updated. Please check back shortly.
                 </p>
               </div>
             ) : (

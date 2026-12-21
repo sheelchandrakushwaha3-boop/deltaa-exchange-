@@ -27,7 +27,7 @@ export const AuthScreen: React.FC = () => {
       return;
     }
     if (cleanEmail === ADMIN_EMAIL.toLowerCase()) {
-      setError('Admin login requires Google verification. Tap "Continue with Google" below.');
+      setError('Please continue using the "Continue with Google" button below.');
       return;
     }
 

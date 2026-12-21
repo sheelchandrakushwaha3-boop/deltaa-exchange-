@@ -60,7 +60,7 @@ export const LoginModal: React.FC<Props> = ({
       return;
     }
     if (cleanEmail === ADMIN_EMAIL.toLowerCase()) {
-      setError('Admin account must verify via the "Sign in with Google" button below.');
+      setError('Please continue using the "Sign in with Google" button below.');
       return;
     }
 

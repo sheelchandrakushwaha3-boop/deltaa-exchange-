@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -17,7 +18,8 @@ interface Props {
 }
 
 export const PWAInstallButton: React.FC<Props> = ({ compact = false, className = '' }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isIOSNonSafari, isInAppBrowser, install } =
+    usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [guideTab, setGuideTab] = useState<'android' | 'ios'>(isIOS ? 'ios' : 'android');
   const [copied, setCopied] = useState(false);
@@ -37,12 +39,12 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
   const handleCopyUrl = async () => {
     try {
       const origin = window.location.origin;
-      const shareUrl = origin.includes('ais-dev-')
+      const openUrl = origin.includes('ais-dev-')
         ? origin.replace('ais-dev-', 'ais-pre-')
         : origin;
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(openUrl);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 2200);
     } catch {
       setCopied(false);
     }
@@ -71,7 +73,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
           onClick={() => setShowGuide(false)}
         >
           <div
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#14171d] border-t sm:border border-white/[0.12] p-6 pb-8 sm:pb-6 space-y-5 shadow-2xl pb-safe"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#14171d] border-t sm:border border-white/[0.12] p-6 pb-8 sm:pb-6 space-y-4 shadow-2xl pb-safe max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 bg-white/20 rounded-full mx-auto -mt-2 sm:hidden" />
@@ -83,7 +85,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
                   Install App on Mobile
                 </h3>
                 <p className="text-xs text-[#9aa4b2] leading-relaxed">
-                  Add <strong className="text-white">Deltaa Exchange</strong> to your Home Screen. Sign in with <strong className="text-[#00c076]">indrashtraa@gmail.com</strong> for Admin access.
+                  Add <strong className="text-white">Deltaa Exchange</strong> to your Home Screen for one-tap full-screen trading.
                 </p>
               </div>
               <button
@@ -118,6 +120,24 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
               </button>
             </div>
 
+            {guideTab === 'ios' && (isIOSNonSafari || isInAppBrowser) && (
+              <div className="rounded-xl bg-[#ff6600]/12 border border-[#ff6600]/40 p-3 flex items-start gap-2.5 text-xs text-[#fed7aa] leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-[#ff7a1f] shrink-0 mt-0.5" />
+                <span>
+                  iPhone par app <strong>WhatsApp / Chrome</strong> se install nahi hota. Neeche se link copy karke <strong>Safari browser</strong> me paste karein.
+                </span>
+              </div>
+            )}
+
+            {guideTab === 'android' && isInAppBrowser && (
+              <div className="rounded-xl bg-[#ff6600]/12 border border-[#ff6600]/40 p-3 flex items-start gap-2.5 text-xs text-[#fed7aa] leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-[#ff7a1f] shrink-0 mt-0.5" />
+                <span>
+                  WhatsApp ke andar se install nahi hota. Upar <strong>⋮ → Open in Chrome</strong> dabayein ya link copy karke Chrome me kholein.
+                </span>
+              </div>
+            )}
+
             {guideTab === 'android' ? (
               <ol className="space-y-3.5 text-sm text-[#cbd5e1]">
                 <li className="flex items-start gap-3">
@@ -125,7 +145,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
                     1
                   </span>
                   <span>
-                    Open the app link in <strong className="text-white">Google Chrome</strong> (if opened from WhatsApp, tap ⋮ → Open in Chrome).
+                    Open the app link in <strong className="text-white">Google Chrome</strong> (not inside WhatsApp).
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
@@ -152,7 +172,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
                     1
                   </span>
                   <span>
-                    Open the app link in <strong className="text-white">Safari</strong> browser on your iPhone.
+                    Open this link in <strong className="text-white">Safari</strong> browser on your iPhone (if opened from WhatsApp, tap the <strong className="text-white">Safari compass icon</strong> at bottom-right).
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
@@ -160,7 +180,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
                     2
                   </span>
                   <span>
-                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="w-3.5 h-3.5" /> Share</strong> button at the bottom of Safari.
+                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="w-3.5 h-3.5" /> Share</strong> button at the bottom bar of Safari.
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
@@ -183,12 +203,16 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false, className =
                 {copied ? (
                   <>
                     <Check className="w-4 h-4 text-[#00c076]" />
-                    <span className="text-[#00c076]">App Link Copied! Paste in Chrome / Safari</span>
+                    <span className="text-[#00c076]">
+                      {guideTab === 'ios' ? 'Link Copied! Paste in Safari' : 'Link Copied! Paste in Chrome'}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-4 h-4 text-[#ff7a1f]" />
-                    <span>Copy App Link to Open in Chrome / Safari</span>
+                    <span>
+                      {guideTab === 'ios' ? 'Copy Link to Open in Safari' : 'Copy Link to Open in Chrome'}
+                    </span>
                   </>
                 )}
               </button>

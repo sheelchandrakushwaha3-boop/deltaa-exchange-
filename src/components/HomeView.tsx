@@ -884,33 +884,35 @@ export const HomeView: React.FC<Props> = ({
 
             {sheet === 'more' && (
               <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyLink()}
-                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#101216] border border-white/[0.08] text-sm text-white font-medium flex items-center justify-between"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Share2 className="w-4 h-4 text-[#ff7a1f]" />
-                    Copy Client Share Link
-                  </span>
-                  {copiedLink ? <Check className="w-4 h-4 text-[#00c076]" /> : <Copy className="w-4 h-4 text-[#8b95a5]" />}
-                </button>
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-[#101216] border border-white/[0.08] text-sm text-white font-medium flex items-center justify-between"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Share2 className="w-4 h-4 text-[#ff7a1f]" />
+                        Copy Client Share Link
+                      </span>
+                      {copiedLink ? <Check className="w-4 h-4 text-[#00c076]" /> : <Copy className="w-4 h-4 text-[#8b95a5]" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSheet(null);
+                        onNavigate('admin');
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-[#00c076]/15 border border-[#00c076]/40 text-sm text-[#00c076] font-semibold flex items-center gap-2.5"
+                    >
+                      <Shield className="w-4 h-4" />
+                      Open Admin Control Panel
+                    </button>
+                  </>
+                )}
 
                 <PWAInstallButton />
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSheet(null);
-                      onNavigate('admin');
-                    }}
-                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#00c076]/15 border border-[#00c076]/40 text-sm text-[#00c076] font-semibold flex items-center gap-2.5"
-                  >
-                    <Shield className="w-4 h-4" />
-                    Open Admin Control Panel
-                  </button>
-                )}
 
                 {profile ? (
                   <button
