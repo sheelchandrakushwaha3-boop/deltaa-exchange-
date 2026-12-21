@@ -131,7 +131,7 @@ export const ProfileView: React.FC<Props> = ({ profile, kycDocs, isAdmin, onOpen
         selfieName: selfieName || 'selfie.jpg',
       });
       setKycMsg({
-        text: 'KYC submitted successfully. Verification will complete automatically after 10 minutes.',
+        text: 'KYC Pending — Your documents have been submitted. It will be approved automatically after 10 minutes or as soon as reviewed.',
         kind: 'success',
       });
     } catch (err) {
@@ -292,20 +292,21 @@ export const ProfileView: React.FC<Props> = ({ profile, kycDocs, isAdmin, onOpen
           {profile.kycStatus === 'VERIFIED' ? (
             <div className="rounded-2xl bg-[#10b981]/10 border border-[#10b981]/30 p-6 text-center space-y-2">
               <CheckCircle2 className="w-10 h-10 text-[#10b981] mx-auto" />
-              <p className="text-base font-semibold text-white">VERIFIED</p>
-              <p className="text-xs text-[#9aa4b2]">
-                Your identity verification is complete. Deposits, trading, and payouts are fully active.
+              <p className="text-lg font-semibold text-white">KYC Approved</p>
+              <p className="text-xs font-mono uppercase tracking-wider text-[#10b981]">VERIFIED</p>
+              <p className="text-xs text-[#9aa4b2] leading-relaxed">
+                Congratulations! Your KYC has been approved. Deposits, live trading, and payouts are fully active.
               </p>
             </div>
           ) : profile.kycStatus === 'PENDING' ? (
             <div className="rounded-2xl bg-[#f59e0b]/10 border border-[#f59e0b]/30 p-6 text-center space-y-3">
               <Clock className="w-9 h-9 text-[#f59e0b] mx-auto" />
-              <p className="text-base font-semibold text-white">Verification in Progress</p>
+              <p className="text-lg font-semibold text-white">KYC Pending</p>
               <p className="font-mono text-3xl font-semibold text-[#f59e0b] tabular-nums">
                 {formatCountdown(remainingMs)}
               </p>
               <p className="text-xs text-[#cbd5e1] leading-relaxed">
-                Your documents are under review. Status will update to <strong className="text-white">VERIFIED</strong> automatically when the timer reaches 00:00.
+                Your KYC is under review. You will receive a <strong className="text-white">KYC Approved</strong> confirmation as soon as it is approved (or automatically when the 10-minute timer completes).
               </p>
               {kycDocs && (
                 <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/10">

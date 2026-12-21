@@ -824,3 +824,23 @@ export async function adminUpdateClientProfile(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function adminSetClientKycStatus(
+  clientUid: string,
+  kycStatus: KycStatus
+): Promise<void> {
+  const path = `users/${clientUid}`;
+  try {
+    const payload: Record<string, unknown> = {
+      kycStatus,
+      updatedAt: serverTimestamp(),
+    };
+    if (kycStatus === 'VERIFIED') {
+      payload.kycVerifiedAt = serverTimestamp();
+    }
+    await updateDoc(doc(db, 'users', clientUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

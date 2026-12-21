@@ -342,7 +342,7 @@ export const HomeView: React.FC<Props> = ({
             <div className="flex flex-col items-center gap-2 relative z-10 text-center">
               {renderStepCircle(1, step1State)}
               <span className="text-xs font-medium text-white">
-                {!profile ? 'Login' : kycDone ? 'KYC Done' : 'Complete KYC'}
+                {!profile ? 'Login' : kycDone ? 'KYC Approved' : kycPending ? 'KYC Pending' : 'Complete KYC'}
               </span>
             </div>
 

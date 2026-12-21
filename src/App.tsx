@@ -12,6 +12,8 @@ import {
   ArrowLeftRight,
   BarChart2,
   BarChart3,
+  CheckCircle2,
+  Clock,
   Home,
   Layers,
   LogIn,
@@ -21,6 +23,7 @@ import {
   TrendingUp,
   UserCircle2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { ChartsView } from './components/ChartsView';
@@ -37,7 +40,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { TradeView } from './components/TradeView';
 import { WalletView } from './components/WalletView';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
-import { ensureUserProfile, type ClientContactPrefill } from './lib/firestoreService';
+import { ensureUserProfile, tryAutoVerifyKyc, type ClientContactPrefill } from './lib/firestoreService';
 import { refreshYahooQuotes } from './lib/globalSearch';
 import {
   CRYPTO_LIVE_SYMBOLS,
@@ -48,6 +51,7 @@ import {
 } from './lib/markets';
 import {
   ADMIN_EMAIL,
+  KYC_AUTO_VERIFY_MS,
   type DepositRequest,
   type KycDocs,
   type MarketAsset,
@@ -102,6 +106,8 @@ export default function App() {
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [kycBannerLeft, setKycBannerLeft] = useState<string>('');
+  const [showKycApprovedBanner, setShowKycApprovedBanner] = useState(false);
 
   // Strict admin check: only verified indrashtraa@gmail.com
   const isAdmin = Boolean(
@@ -384,6 +390,74 @@ export default function App() {
     };
   }, [authReady, uid]);
 
+  // Global KYC Pending countdown + auto-verify trigger + real-time KYC Approved banner
+  const prevKycStatusRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!profile) {
+      prevKycStatusRef.current = null;
+      setShowKycApprovedBanner(false);
+      setKycBannerLeft('');
+      return;
+    }
+
+    const ackKey = `delta_kyc_approved_ack_${profile.uid}`;
+    if (profile.kycStatus === 'VERIFIED') {
+      const transitioned =
+        prevKycStatusRef.current !== null && prevKycStatusRef.current !== 'VERIFIED';
+      let alreadyAcked = false;
+      try {
+        alreadyAcked = localStorage.getItem(ackKey) === '1';
+      } catch {
+        alreadyAcked = false;
+      }
+      if (transitioned || !alreadyAcked) {
+        setShowKycApprovedBanner(true);
+      }
+      setKycBannerLeft('');
+    } else {
+      setShowKycApprovedBanner(false);
+      try {
+        localStorage.removeItem(ackKey);
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+
+    prevKycStatusRef.current = profile.kycStatus;
+
+    if (profile.kycStatus !== 'PENDING' || !profile.kycSubmittedAt) {
+      setKycBannerLeft('');
+      return;
+    }
+
+    const submittedMs = profile.kycSubmittedAt.toMillis();
+    let autoTriggered = false;
+    const tick = () => {
+      const left = Math.max(0, submittedMs + KYC_AUTO_VERIFY_MS - Date.now());
+      const mins = Math.floor(left / 60000);
+      const secs = Math.floor((left % 60000) / 1000);
+      setKycBannerLeft(`${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
+      if (left === 0 && !autoTriggered) {
+        autoTriggered = true;
+        void tryAutoVerifyKyc(profile.uid);
+      }
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [profile]);
+
+  const dismissKycApprovedBanner = () => {
+    setShowKycApprovedBanner(false);
+    if (profile) {
+      try {
+        localStorage.setItem(`delta_kyc_approved_ack_${profile.uid}`, '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  };
+
   const handleNavigate = (tab: NavTab) => {
     const protectedTabs: NavTab[] = ['portfolio', 'positions', 'wallet', 'profile', 'admin'];
     if (!user && protectedTabs.includes(tab)) {
@@ -612,6 +686,50 @@ export default function App() {
           {profile?.accountStatus === 'SUSPENDED' && (
             <div className="mb-5 rounded-xl bg-[#e5484d]/10 border border-[#e5484d]/30 px-4 py-3 text-xs text-[#fca5a5]">
               Your account is currently suspended. New trades and withdrawals are paused.
+            </div>
+          )}
+
+          {profile && !isAdmin && profile.kycStatus === 'PENDING' && activeTab !== 'profile' && (
+            <button
+              type="button"
+              onClick={() => handleNavigate('profile')}
+              className="mb-4 w-full text-left rounded-xl bg-[#f59e0b]/12 border border-[#f59e0b]/35 px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#f59e0b]/18 transition-colors"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Clock className="w-4 h-4 text-[#f59e0b] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-semibold text-white">KYC Pending</p>
+                  <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
+                    Your KYC is under review. Auto-approval in{' '}
+                    <span className="font-mono font-semibold tabular-nums">{kycBannerLeft || '10:00'}</span> or sooner once reviewed.
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-[#f59e0b] shrink-0 whitespace-nowrap">
+                View →
+              </span>
+            </button>
+          )}
+
+          {profile && !isAdmin && showKycApprovedBanner && profile.kycStatus === 'VERIFIED' && (
+            <div className="mb-4 rounded-xl bg-[#00c076]/15 border border-[#00c076]/45 px-4 py-3.5 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-[#00c076] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white">KYC Approved!</p>
+                  <p className="text-xs text-[#a7f3d0] mt-0.5 leading-relaxed">
+                    Your KYC has been approved and your account is verified. You can now deposit, trade live, and request payouts.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissKycApprovedBanner}
+                aria-label="Dismiss KYC Approved message"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white/[0.06] text-[#cbd5e1] hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -9,17 +10,21 @@ import {
 } from 'firebase/firestore';
 import {
   Check,
+  CheckCircle2,
+  Clock,
   QrCode,
   Search,
   Shield,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   adminAdjustBalance,
+  adminSetClientKycStatus,
   adminUpdateClientProfile,
   approveDepositRequest,
   deleteClientPaymentOverride,
@@ -34,20 +39,21 @@ import { compressImageToDataUrl, isSafeImageSrc } from '../lib/imageUtils';
 import { formatINR, formatPrice } from '../lib/markets';
 import { PositionsHistoryView } from './PositionsHistoryView';
 import { PWAInstallButton } from './PWAInstallButton';
-import type {
-  AccountStatus,
-  DepositRequest,
-  KycDocs,
-  KycStatus,
-  MarketAsset,
-  Order,
-  OrderSide,
-  OrderType,
-  PaymentConfig,
-  Position,
-  TradeHistory,
-  UserProfile,
-  WithdrawalRequest,
+import {
+  KYC_AUTO_VERIFY_MS,
+  type AccountStatus,
+  type DepositRequest,
+  type KycDocs,
+  type KycStatus,
+  type MarketAsset,
+  type Order,
+  type OrderSide,
+  type OrderType,
+  type PaymentConfig,
+  type Position,
+  type TradeHistory,
+  type UserProfile,
+  type WithdrawalRequest,
 } from '../types';
 
 interface Props {
@@ -57,9 +63,14 @@ interface Props {
 }
 
 export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayment }) => {
-  const [section, setSection] = useState<'payments' | 'requests' | 'clients'>(
-    !globalPayment?.upiId && !globalPayment?.qrDataUrl ? 'payments' : 'requests'
+  const [section, setSection] = useState<'payments' | 'kyc' | 'requests' | 'clients'>(
+    !globalPayment?.upiId && !globalPayment?.qrDataUrl ? 'payments' : 'kyc'
   );
+  const [kycDocsMap, setKycDocsMap] = useState<Record<string, KycDocs | null>>({});
+  const [kycBusyUid, setKycBusyUid] = useState<string | null>(null);
+  const [kycQueueMsg, setKycQueueMsg] = useState<{ text: string; kind: 'success' | 'error' } | null>(null);
+  const [kycPreviewImg, setKycPreviewImg] = useState<{ src: string; title: string } | null>(null);
+  const [kycNowMs, setKycNowMs] = useState(() => Date.now());
 
   // Global Payment state
   const [gUpi, setGUpi] = useState(globalPayment?.upiId || '');
@@ -263,6 +274,86 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
 
   const pendingDeposits = deposits.filter((d) => d.status === 'PENDING');
   const pendingWithdrawals = withdrawals.filter((w) => w.status === 'PENDING');
+  const pendingKycClients = useMemo(
+    () => clients.filter((c) => c.kycStatus === 'PENDING'),
+    [clients]
+  );
+  const reviewedKycClients = useMemo(
+    () => clients.filter((c) => c.kycStatus === 'VERIFIED' || c.kycStatus === 'REJECTED'),
+    [clients]
+  );
+
+  // Live clock for pending KYC 10-min countdown inside Admin queue
+  useEffect(() => {
+    if (section !== 'kyc' || pendingKycClients.length === 0) return;
+    const t = window.setInterval(() => setKycNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [section, pendingKycClients.length]);
+
+  // Fetch uploaded KYC docs for pending clients when viewing KYC tab
+  useEffect(() => {
+    if (section !== 'kyc') return;
+    const missing = pendingKycClients.filter((c) => !(c.uid in kycDocsMap));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      missing.map(async (c) => {
+        try {
+          const snap = await getDoc(doc(db, 'users', c.uid, 'kyc', 'docs'));
+          return [c.uid, snap.exists() ? (snap.data() as KycDocs) : null] as const;
+        } catch {
+          return [c.uid, null] as const;
+        }
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      setKycDocsMap((prev) => {
+        const next = { ...prev };
+        for (const [id, data] of entries) {
+          next[id] = data;
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, pendingKycClients, kycDocsMap]);
+
+  const handleQuickKycDecision = async (client: UserProfile, status: 'VERIFIED' | 'REJECTED') => {
+    setKycBusyUid(client.uid);
+    setKycQueueMsg(null);
+    setCpMsg(null);
+    try {
+      await adminSetClientKycStatus(client.uid, status);
+      const msgText =
+        status === 'VERIFIED'
+          ? `KYC Approved for ${client.displayName} (${client.clientId}). Client now sees KYC Approved message.`
+          : `KYC Rejected for ${client.displayName} (${client.clientId}). Client can re-upload documents.`;
+      setKycQueueMsg({ text: msgText, kind: 'success' });
+      if (selectedClientUid === client.uid) {
+        setCpKyc(status);
+        setCpMsg({ text: msgText, kind: 'success' });
+      }
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : 'Unable to update KYC status.';
+      setKycQueueMsg({ text: errText, kind: 'error' });
+      if (selectedClientUid === client.uid) {
+        setCpMsg({ text: errText, kind: 'error' });
+      }
+    } finally {
+      setKycBusyUid(null);
+    }
+  };
+
+  const formatKycRemaining = (client: UserProfile) => {
+    if (!client.kycSubmittedAt) return 'Ready to approve';
+    const left = Math.max(0, client.kycSubmittedAt.toMillis() + KYC_AUTO_VERIFY_MS - kycNowMs);
+    if (left === 0) return '10m elapsed — ready';
+    const mins = Math.floor(left / 60000);
+    const secs = Math.floor((left % 60000) / 1000);
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} left`;
+  };
 
   // ---------------------------------------------------------------------------
   // Global Payment Handlers
@@ -577,11 +668,35 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
             Admin: indrashtraa@gmail.com
           </p>
           <p className="text-sm text-[#9aa4b2] mt-0.5">
-            {clients.length} clients · {pendingDeposits.length} pending deposits · {pendingWithdrawals.length} pending payouts
+            {clients.length} clients · {pendingKycClients.length} pending KYC · {pendingDeposits.length} deposits · {pendingWithdrawals.length} payouts
           </p>
         </div>
         <PWAInstallButton compact />
       </div>
+
+      {/* Pending KYC Alert Banner */}
+      {pendingKycClients.length > 0 && section !== 'kyc' && (
+        <button
+          type="button"
+          onClick={() => setSection('kyc')}
+          className="w-full text-left rounded-2xl bg-[#f59e0b]/15 border border-[#f59e0b]/40 px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f59e0b]/20 transition-colors"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <UserCheck className="w-5 h-5 text-[#f59e0b] shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-white">
+                {pendingKycClients.length} Pending KYC Approval{pendingKycClients.length > 1 ? 's' : ''}
+              </p>
+              <p className="text-xs text-[#fde68a] mt-0.5">
+                Review uploaded Aadhaar/ID &amp; selfie and tap Approve KYC.
+              </p>
+            </div>
+          </div>
+          <span className="px-3 py-1.5 rounded-lg bg-[#f59e0b] text-[#0b0e11] text-xs font-semibold shrink-0">
+            Review →
+          </span>
+        </button>
+      )}
 
       {/* Setup Reminder Banner when neither Global UPI nor QR is configured */}
       {!globalPayment?.upiId && !globalPayment?.qrDataUrl && section !== 'payments' && (
@@ -603,18 +718,30 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
       )}
 
       {/* Main Admin Navigation */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#12161c] border border-white/[0.08]">
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#12161c] border border-white/[0.08]">
         <button
           onClick={() => setSection('payments')}
-          className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+          className={`min-h-[46px] px-1.5 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap ${
             section === 'payments' ? 'bg-[#ff6600] text-white' : 'text-[#8b95a5] hover:text-white'
           }`}
         >
           UPI &amp; QR
         </button>
         <button
+          onClick={() => setSection('kyc')}
+          className={`min-h-[46px] px-1.5 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            section === 'kyc'
+              ? 'bg-[#f59e0b] text-[#0b0e11]'
+              : pendingKycClients.length > 0
+              ? 'text-[#f59e0b] hover:text-white'
+              : 'text-[#8b95a5] hover:text-white'
+          }`}
+        >
+          KYC ({pendingKycClients.length})
+        </button>
+        <button
           onClick={() => setSection('clients')}
-          className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+          className={`min-h-[46px] px-1.5 rounded-lg text-[11px] sm:text-sm font-medium transition-colors whitespace-nowrap ${
             section === 'clients' ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
           }`}
         >
@@ -622,13 +749,219 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
         </button>
         <button
           onClick={() => setSection('requests')}
-          className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+          className={`min-h-[46px] px-1.5 rounded-lg text-[11px] sm:text-sm font-medium transition-colors whitespace-nowrap ${
             section === 'requests' ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
           }`}
         >
-          Requests ({pendingDeposits.length + pendingWithdrawals.length})
+          Req ({pendingDeposits.length + pendingWithdrawals.length})
         </button>
       </div>
+
+      {/* Fullscreen KYC Image Preview Modal */}
+      {kycPreviewImg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setKycPreviewImg(null)}
+        >
+          <div
+            className="max-w-lg w-full bg-[#14171d] border border-white/15 rounded-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+              <p className="text-sm font-semibold text-white">{kycPreviewImg.title}</p>
+              <button
+                type="button"
+                onClick={() => setKycPreviewImg(null)}
+                className="min-h-[36px] min-w-[36px] rounded-lg bg-white/10 flex items-center justify-center text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 bg-black">
+              <img
+                src={kycPreviewImg.src}
+                alt={kycPreviewImg.title}
+                className="w-full max-h-[75vh] object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION: KYC APPROVALS QUEUE */}
+      {section === 'kyc' && (
+        <div className="space-y-6">
+          {kycQueueMsg && (
+            <div
+              className={`rounded-xl px-4 py-3 text-xs border ${
+                kycQueueMsg.kind === 'success'
+                  ? 'bg-[#10b981]/10 border-[#10b981]/30 text-[#6ee7b7]'
+                  : 'bg-[#ef4444]/10 border-[#ef4444]/30 text-[#fca5a5]'
+              }`}
+            >
+              {kycQueueMsg.text}
+            </div>
+          )}
+
+          {/* Pending KYC Requests */}
+          <div className="bg-[#12161c] border border-white/[0.08] rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">Pending KYC Approvals</h2>
+                <p className="text-xs text-[#8b95a5] mt-0.5">
+                  Review documents and tap Approve KYC anytime (or auto-verifies after 10 minutes).
+                </p>
+              </div>
+              <span className="font-mono text-xs text-[#f59e0b] font-semibold shrink-0">
+                {pendingKycClients.length} pending
+              </span>
+            </div>
+
+            {pendingKycClients.length === 0 ? (
+              <div className="p-8 text-center text-sm text-[#8b95a5]">
+                No pending KYC requests right now.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.06]">
+                {pendingKycClients.map((client) => {
+                  const docs = kycDocsMap[client.uid];
+                  const loadingDocs = !(client.uid in kycDocsMap);
+                  return (
+                    <div key={client.uid} className="p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-white">
+                            {client.displayName}{' '}
+                            <span className="font-mono text-xs text-[#9aa4b2] font-normal">
+                              · {client.clientId}
+                            </span>
+                          </p>
+                          <p className="text-xs text-[#9aa4b2] mt-0.5 truncate">
+                            {client.contactEmail || client.email}
+                            {client.mobile ? ` · ${client.mobile}` : ''}
+                          </p>
+                        </div>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#f59e0b]/12 border border-[#f59e0b]/30 text-[#f59e0b] font-mono text-xs font-semibold shrink-0">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>{formatKycRemaining(client)}</span>
+                        </div>
+                      </div>
+
+                      {loadingDocs ? (
+                        <p className="text-xs text-[#8b95a5]">Loading uploaded ID &amp; selfie…</p>
+                      ) : docs ? (
+                        <div className="grid grid-cols-2 gap-3">
+                          {isSafeImageSrc(docs.idDocDataUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setKycPreviewImg({
+                                  src: docs.idDocDataUrl,
+                                  title: `${client.displayName} — Aadhaar / ID Proof`,
+                                })
+                              }
+                              className="text-left space-y-1.5 group"
+                            >
+                              <img
+                                src={docs.idDocDataUrl}
+                                alt="Aadhaar / ID Proof"
+                                className="w-full h-32 object-cover rounded-xl border border-white/10 group-hover:border-[#00c076]/60 transition-colors"
+                              />
+                              <p className="text-[11px] text-[#9aa4b2]">Aadhaar / ID (tap to zoom)</p>
+                            </button>
+                          )}
+                          {isSafeImageSrc(docs.selfieDataUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setKycPreviewImg({
+                                  src: docs.selfieDataUrl,
+                                  title: `${client.displayName} — Selfie`,
+                                })
+                              }
+                              className="text-left space-y-1.5 group"
+                            >
+                              <img
+                                src={docs.selfieDataUrl}
+                                alt="Client selfie"
+                                className="w-full h-32 object-cover rounded-xl border border-white/10 group-hover:border-[#00c076]/60 transition-colors"
+                              />
+                              <p className="text-[11px] text-[#9aa4b2]">Selfie (tap to zoom)</p>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#8b95a5]">No document preview available.</p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickKycDecision(client, 'VERIFIED')}
+                          disabled={kycBusyUid === client.uid}
+                          className="min-h-[46px] flex-1 min-w-[140px] px-4 rounded-xl bg-[#00c076] text-[#052e16] text-xs sm:text-sm font-semibold hover:bg-[#0ea572] transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{kycBusyUid === client.uid ? 'Updating…' : 'Approve KYC'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickKycDecision(client, 'REJECTED')}
+                          disabled={kycBusyUid === client.uid}
+                          className="min-h-[46px] px-4 rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/40 text-[#fca5a5] text-xs sm:text-sm font-semibold hover:bg-[#ef4444]/25 transition-colors disabled:opacity-50"
+                        >
+                          Reject KYC
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Recently Reviewed KYC Clients */}
+          {reviewedKycClients.length > 0 && (
+            <div className="bg-[#12161c] border border-white/[0.08] rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-white/[0.06]">
+                <h3 className="text-sm font-semibold text-white">Reviewed Clients</h3>
+              </div>
+              <div className="divide-y divide-white/[0.06]">
+                {reviewedKycClients.slice(0, 20).map((c) => (
+                  <div key={c.uid} className="px-5 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white truncate">
+                        {c.displayName}{' '}
+                        <span className="font-mono text-xs text-[#8b95a5] font-normal">· {c.clientId}</span>
+                      </p>
+                      <p className="text-xs text-[#8b95a5] truncate">{c.contactEmail || c.email}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`text-xs font-semibold ${
+                          c.kycStatus === 'VERIFIED' ? 'text-[#00c076]' : 'text-[#ef4444]'
+                        }`}
+                      >
+                        {c.kycStatus === 'VERIFIED' ? 'APPROVED' : 'REJECTED'}
+                      </span>
+                      {c.kycStatus === 'REJECTED' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickKycDecision(c, 'VERIFIED')}
+                          disabled={kycBusyUid === c.uid}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#00c076]/15 border border-[#00c076]/40 text-[#00c076] text-xs font-semibold"
+                        >
+                          Approve
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* SECTION 1: PENDING REQUESTS */}
       {section === 'requests' && (
@@ -1299,17 +1632,60 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
                     </div>
 
                     {cKycDocs && (
-                      <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
-                        {isSafeImageSrc(cKycDocs.idDocDataUrl) && (
-                          <div className="space-y-1">
-                            <img src={cKycDocs.idDocDataUrl} alt="Client ID proof" className="w-full h-28 object-cover rounded-xl" />
-                            <p className="text-[11px] text-[#8b95a5]">Aadhaar / ID Proof</p>
-                          </div>
-                        )}
-                        {isSafeImageSrc(cKycDocs.selfieDataUrl) && (
-                          <div className="space-y-1">
-                            <img src={cKycDocs.selfieDataUrl} alt="Client selfie" className="w-full h-28 object-cover rounded-xl" />
-                            <p className="text-[11px] text-[#8b95a5]">Client Selfie</p>
+                      <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+                        <div className="grid grid-cols-2 gap-3">
+                          {isSafeImageSrc(cKycDocs.idDocDataUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setKycPreviewImg({
+                                  src: cKycDocs.idDocDataUrl,
+                                  title: `${selectedClient.displayName} — Aadhaar / ID Proof`,
+                                })
+                              }
+                              className="text-left space-y-1"
+                            >
+                              <img src={cKycDocs.idDocDataUrl} alt="Client ID proof" className="w-full h-28 object-cover rounded-xl" />
+                              <p className="text-[11px] text-[#8b95a5]">Aadhaar / ID Proof (tap to zoom)</p>
+                            </button>
+                          )}
+                          {isSafeImageSrc(cKycDocs.selfieDataUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setKycPreviewImg({
+                                  src: cKycDocs.selfieDataUrl,
+                                  title: `${selectedClient.displayName} — Selfie`,
+                                })
+                              }
+                              className="text-left space-y-1"
+                            >
+                              <img src={cKycDocs.selfieDataUrl} alt="Client selfie" className="w-full h-28 object-cover rounded-xl" />
+                              <p className="text-[11px] text-[#8b95a5]">Client Selfie (tap to zoom)</p>
+                            </button>
+                          )}
+                        </div>
+
+                        {selectedClient.kycStatus !== 'VERIFIED' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickKycDecision(selectedClient, 'VERIFIED')}
+                              disabled={kycBusyUid === selectedClient.uid}
+                              className="min-h-[42px] flex-1 px-3 rounded-xl bg-[#00c076] text-[#052e16] text-xs font-semibold hover:bg-[#0ea572] disabled:opacity-50"
+                            >
+                              {kycBusyUid === selectedClient.uid ? 'Updating…' : 'Approve KYC Now'}
+                            </button>
+                            {selectedClient.kycStatus === 'PENDING' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleQuickKycDecision(selectedClient, 'REJECTED')}
+                                disabled={kycBusyUid === selectedClient.uid}
+                                className="min-h-[42px] px-3 rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/40 text-[#fca5a5] text-xs font-semibold disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
