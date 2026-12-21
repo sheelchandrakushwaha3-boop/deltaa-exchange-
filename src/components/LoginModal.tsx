@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { ArrowRight, Mail, Phone, ShieldCheck, X } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
@@ -6,6 +6,7 @@ import { ADMIN_EMAIL } from '../types';
 import { DeltaLogo } from './DeltaLogo';
 
 export const PENDING_CONTACT_KEY = 'delta_pending_client_contact';
+const SAVED_CONTACT_PREFILL_KEY = 'delta_client_prefill';
 
 interface Props {
   isOpen: boolean;
@@ -24,6 +25,20 @@ export const LoginModal: React.FC<Props> = ({
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    try {
+      const saved = localStorage.getItem(SAVED_CONTACT_PREFILL_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { mobile?: string; contactEmail?: string };
+        if (parsed.mobile && !mobile) setMobile(parsed.mobile);
+        if (parsed.contactEmail && !email) setEmail(parsed.contactEmail);
+      }
+    } catch {
+      // ignore storage issues
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -51,13 +66,16 @@ export const LoginModal: React.FC<Props> = ({
 
     setLoading(true);
     try {
-      sessionStorage.setItem(
-        PENDING_CONTACT_KEY,
-        JSON.stringify({
-          mobile: mobile.trim().startsWith('+') ? mobile.trim() : `+91 ${digits}`,
-          contactEmail: cleanEmail,
-        })
-      );
+      const contactDraft = {
+        mobile: mobile.trim().startsWith('+') ? mobile.trim() : `+91 ${digits}`,
+        contactEmail: cleanEmail,
+      };
+      sessionStorage.setItem(PENDING_CONTACT_KEY, JSON.stringify(contactDraft));
+      try {
+        localStorage.setItem(SAVED_CONTACT_PREFILL_KEY, JSON.stringify(contactDraft));
+      } catch {
+        // ignore quota/private mode errors
+      }
       googleProvider.setCustomParameters({
         prompt: 'select_account',
         login_hint: cleanEmail,
@@ -222,7 +240,7 @@ export const LoginModal: React.FC<Props> = ({
         <div className="flex items-start gap-2 text-[11px] text-[#6e7787] leading-relaxed">
           <ShieldCheck className="w-3.5 h-3.5 text-[#00c076] shrink-0 mt-0.5" />
           <span>
-            Your Mobile Number &amp; Mail ID are automatically saved to your profile after verification. Opening from WhatsApp? Tap ⋮ → Open in Chrome/Safari if needed.
+            One-time login — once verified, your account stays logged in permanently on your mobile until you tap Sign Out.
           </span>
         </div>
       </div>

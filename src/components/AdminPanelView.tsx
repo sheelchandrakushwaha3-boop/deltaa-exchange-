@@ -57,7 +57,9 @@ interface Props {
 }
 
 export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayment }) => {
-  const [section, setSection] = useState<'payments' | 'requests' | 'clients'>('requests');
+  const [section, setSection] = useState<'payments' | 'requests' | 'clients'>(
+    !globalPayment?.upiId && !globalPayment?.qrDataUrl ? 'payments' : 'requests'
+  );
 
   // Global Payment state
   const [gUpi, setGUpi] = useState(globalPayment?.upiId || '');
@@ -581,15 +583,34 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
         <PWAInstallButton compact />
       </div>
 
+      {/* Setup Reminder Banner when neither Global UPI nor QR is configured */}
+      {!globalPayment?.upiId && !globalPayment?.qrDataUrl && section !== 'payments' && (
+        <button
+          type="button"
+          onClick={() => setSection('payments')}
+          className="w-full text-left rounded-2xl bg-[#ff6600]/15 border border-[#ff6600]/40 px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[#ff6600]/20 transition-colors"
+        >
+          <div>
+            <p className="text-sm font-semibold text-white">Add Deposit UPI ID &amp; QR Code</p>
+            <p className="text-xs text-[#fdba74] mt-0.5">
+              Clients will see your UPI &amp; QR on the Add Funds screen once added.
+            </p>
+          </div>
+          <span className="px-3 py-1.5 rounded-lg bg-[#ff6600] text-white text-xs font-semibold shrink-0">
+            Add Now →
+          </span>
+        </button>
+      )}
+
       {/* Main Admin Navigation */}
       <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#12161c] border border-white/[0.08]">
         <button
-          onClick={() => setSection('requests')}
-          className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
-            section === 'requests' ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
+          onClick={() => setSection('payments')}
+          className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            section === 'payments' ? 'bg-[#ff6600] text-white' : 'text-[#8b95a5] hover:text-white'
           }`}
         >
-          Requests ({pendingDeposits.length + pendingWithdrawals.length})
+          UPI &amp; QR
         </button>
         <button
           onClick={() => setSection('clients')}
@@ -600,12 +621,12 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
           Clients ({clients.length})
         </button>
         <button
-          onClick={() => setSection('payments')}
+          onClick={() => setSection('requests')}
           className={`min-h-[46px] px-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
-            section === 'payments' ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
+            section === 'requests' ? 'bg-[#1f2631] text-white' : 'text-[#8b95a5] hover:text-white'
           }`}
         >
-          Global Payment
+          Requests ({pendingDeposits.length + pendingWithdrawals.length})
         </button>
       </div>
 
@@ -788,28 +809,55 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs text-[#9aa4b2] block">Global UPI ID</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-[#9aa4b2] block">Deposit UPI ID</label>
+                {gUpi && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteGlobalUpiOnly()}
+                    disabled={gBusy}
+                    className="text-[11px] font-medium text-[#fca5a5] hover:text-[#ef4444] flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3 h-3" /> Remove UPI
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={gUpi}
                 onChange={(e) => setGUpi(e.target.value)}
-                placeholder="deltaaexchange@okhdfcbank"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#0b0e11] border border-white/10 font-mono text-sm text-white focus:outline-none focus:border-[#10b981]"
+                placeholder="yourname@okhdfcbank"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#0b0e11] border border-white/10 font-mono text-sm text-white focus:outline-none focus:border-[#ff6600]"
               />
             </div>
 
-            <label className="block cursor-pointer rounded-xl border border-dashed border-white/20 bg-[#0b0e11] hover:border-[#10b981]/60 transition-colors p-4">
-              <input type="file" accept="image/*" className="sr-only" onChange={(e) => void handleGlobalQrUpload(e)} />
-              <div className="flex items-center gap-3">
-                <Upload className="w-5 h-5 text-[#10b981] shrink-0" />
-                <div>
-                  <p className="text-sm font-medium text-white">
-                    {gQr ? 'Change Custom QR Image' : 'Upload Custom QR Image'}
-                  </p>
-                  <p className="text-xs text-[#6e7787]">Takes priority over auto-generated UPI QR</p>
-                </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-[#9aa4b2] block">Deposit QR Code Image</label>
+                {gQr && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteGlobalQrOnly()}
+                    disabled={gBusy}
+                    className="text-[11px] font-medium text-[#fca5a5] hover:text-[#ef4444] flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3 h-3" /> Remove QR
+                  </button>
+                )}
               </div>
-            </label>
+              <label className="block cursor-pointer rounded-xl border border-dashed border-white/20 bg-[#0b0e11] hover:border-[#ff6600]/60 transition-colors p-4">
+                <input type="file" accept="image/*" className="sr-only" onChange={(e) => void handleGlobalQrUpload(e)} />
+                <div className="flex items-center gap-3">
+                  <Upload className="w-5 h-5 text-[#ff7a1f] shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      {gQr ? 'Change Custom QR Image' : 'Add / Upload QR Image'}
+                    </p>
+                    <p className="text-xs text-[#6e7787]">Takes priority over auto-generated UPI QR</p>
+                  </div>
+                </div>
+              </label>
+            </div>
 
             {gMsg && (
               <div
@@ -826,9 +874,9 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
             <button
               type="submit"
               disabled={gBusy}
-              className="w-full min-h-[50px] rounded-xl bg-[#10b981] text-[#052e16] font-semibold text-sm hover:bg-[#0ea572] transition-colors disabled:opacity-50"
+              className="w-full min-h-[50px] rounded-xl bg-[#ff6600] hover:bg-[#ff7a1f] text-white font-semibold text-sm transition-colors disabled:opacity-50"
             >
-              {gBusy ? 'Saving…' : 'Save Global Payment'}
+              {gBusy ? 'Saving…' : 'Save UPI & QR for Add Funds'}
             </button>
 
             {/* Independent Delete Controls */}
