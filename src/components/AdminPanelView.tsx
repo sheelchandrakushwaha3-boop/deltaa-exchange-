@@ -33,6 +33,7 @@ import {
 import { compressImageToDataUrl, isSafeImageSrc } from '../lib/imageUtils';
 import { formatINR, formatPrice } from '../lib/markets';
 import { PositionsHistoryView } from './PositionsHistoryView';
+import { PWAInstallButton } from './PWAInstallButton';
 import type {
   AccountStatus,
   DepositRequest,
@@ -577,6 +578,7 @@ export const AdminPanelView: React.FC<Props> = ({ adminUid, markets, globalPayme
             {clients.length} clients · {pendingDeposits.length} pending deposits · {pendingWithdrawals.length} pending payouts
           </p>
         </div>
+        <PWAInstallButton compact />
       </div>
 
       {/* Main Admin Navigation */}

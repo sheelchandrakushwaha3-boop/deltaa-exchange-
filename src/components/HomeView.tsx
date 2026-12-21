@@ -131,7 +131,11 @@ export const HomeView: React.FC<Props> = ({
 
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.origin);
+      const origin = window.location.origin;
+      const shareUrl = origin.includes('ais-dev-')
+        ? origin.replace('ais-dev-', 'ais-pre-')
+        : origin;
+      await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
@@ -367,6 +371,7 @@ export const HomeView: React.FC<Props> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
             <p className="text-xs text-[#9aa4b2]">{ctaConfig.sub}</p>
+            <PWAInstallButton compact className="mt-0.5" />
           </div>
         </section>
 

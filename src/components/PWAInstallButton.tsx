@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { Download, PlusSquare, Share, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  MoreVertical,
+  PlusSquare,
+  Share,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface Props {
@@ -9,93 +18,192 @@ interface Props {
 
 export const PWAInstallButton: React.FC<Props> = ({ compact = false, className = '' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [guideTab, setGuideTab] = useState<'android' | 'ios'>(isIOS ? 'ios' : 'android');
+  const [copied, setCopied] = useState(false);
 
+  // Only hide when actually launched as an installed standalone home-screen app
   if (isInstalled) return null;
 
-  if (isInstallable) {
-    return (
+  const handleClick = () => {
+    if (isInstallable) {
+      void install();
+      return;
+    }
+    setGuideTab(isIOS ? 'ios' : 'android');
+    setShowGuide(true);
+  };
+
+  const handleCopyUrl = async () => {
+    try {
+      const origin = window.location.origin;
+      const shareUrl = origin.includes('ais-dev-')
+        ? origin.replace('ais-dev-', 'ais-pre-')
+        : origin;
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <>
       <button
-        onClick={() => void install()}
-        className={`flex items-center justify-center gap-2 rounded-xl bg-[#10b981]/15 text-[#10b981] hover:bg-[#10b981]/25 transition-colors font-medium whitespace-nowrap shrink-0 ${
-          compact ? 'min-h-[40px] px-3 text-xs' : 'min-h-[48px] px-4 text-sm w-full'
+        type="button"
+        onClick={handleClick}
+        className={`flex items-center justify-center gap-2 rounded-xl transition-colors font-semibold whitespace-nowrap shrink-0 ${
+          isInstallable
+            ? 'bg-[#ff6600]/15 border border-[#ff6600]/40 text-[#ff7a1f] hover:bg-[#ff6600]/25'
+            : 'bg-[#181b21] border border-white/[0.12] text-[#e5e9f0] hover:border-[#ff6600]/50 hover:text-white'
+        } ${
+          compact ? 'min-h-[38px] px-3 text-xs' : 'min-h-[48px] px-4 text-sm w-full'
         } ${className}`}
       >
-        <Download className="w-4 h-4 shrink-0" />
-        <span>{compact ? 'Install' : 'Install App'}</span>
+        <Download className="w-4 h-4 shrink-0 text-[#ff7a1f]" />
+        <span>{compact ? 'Install App' : 'Install Mobile App'}</span>
       </button>
-    );
-  }
 
-  if (isIOS) {
-    return (
-      <>
-        <button
-          onClick={() => setShowIOSGuide(true)}
-          className={`flex items-center justify-center gap-2 rounded-xl bg-[#181d25] border border-white/10 text-[#e5e9f0] hover:bg-white/10 transition-colors font-medium whitespace-nowrap shrink-0 ${
-            compact ? 'min-h-[40px] px-3 text-xs' : 'min-h-[48px] px-4 text-sm w-full'
-          } ${className}`}
+      {showGuide && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => setShowGuide(false)}
         >
-          <PlusSquare className="w-4 h-4 text-[#10b981] shrink-0" />
-          <span>{compact ? 'Add App' : 'Add to Home Screen'}</span>
-        </button>
+          <div
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#14171d] border-t sm:border border-white/[0.12] p-6 pb-8 sm:pb-6 space-y-5 shadow-2xl pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 bg-white/20 rounded-full mx-auto -mt-2 sm:hidden" />
 
-        {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-            <div className="w-full max-w-sm rounded-2xl bg-[#12161c] border border-white/10 p-6 space-y-5 pb-safe">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h3 className="text-lg font-semibold text-white">Install on iPhone or iPad</h3>
-                  <p className="text-xs text-[#9aa4b2] mt-1">
-                    Add Deltaa Exchange to your Home Screen for full-screen trading.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowIOSGuide(false)}
-                  aria-label="Close"
-                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-[#9aa4b2] hover:text-white hover:bg-white/5"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#ff7a1f]" />
+                  Install App on Mobile
+                </h3>
+                <p className="text-xs text-[#9aa4b2] leading-relaxed">
+                  Add <strong className="text-white">Deltaa Exchange</strong> to your Home Screen. Sign in with <strong className="text-[#00c076]">indrashtraa@gmail.com</strong> for Admin access.
+                </p>
               </div>
-              <ol className="space-y-4 text-sm text-[#cbd5e1]">
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                aria-label="Close"
+                className="min-h-[40px] min-w-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl bg-white/[0.05] text-[#9aa4b2] hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Android / iPhone Switch */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0e1116] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setGuideTab('android')}
+                className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                  guideTab === 'android' ? 'bg-[#ff6600] text-white' : 'text-[#9aa4b2] hover:text-white'
+                }`}
+              >
+                Android (Chrome)
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuideTab('ios')}
+                className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                  guideTab === 'ios' ? 'bg-[#ff6600] text-white' : 'text-[#9aa4b2] hover:text-white'
+                }`}
+              >
+                iPhone (Safari)
+              </button>
+            </div>
+
+            {guideTab === 'android' ? (
+              <ol className="space-y-3.5 text-sm text-[#cbd5e1]">
                 <li className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-full bg-[#181d25] text-[#10b981] font-mono text-xs flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     1
                   </span>
                   <span>
-                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="w-3.5 h-3.5" /> Share</strong> button in Safari&apos;s toolbar.
+                    Open the app link in <strong className="text-white">Google Chrome</strong> (if opened from WhatsApp, tap ⋮ → Open in Chrome).
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-full bg-[#181d25] text-[#10b981] font-mono text-xs flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     2
                   </span>
                   <span>
-                    Scroll down and select <strong className="text-white">Add to Home Screen</strong>.
+                    Tap the <strong className="text-white inline-flex items-center gap-0.5"><MoreVertical className="w-3.5 h-3.5" /> 3-dot menu</strong> in the top-right corner of Chrome.
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-full bg-[#181d25] text-[#10b981] font-mono text-xs flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     3
                   </span>
                   <span>
-                    Tap <strong className="text-white">Add</strong> in the top-right corner to launch Deltaa.
+                    Tap <strong className="text-white">Install app</strong> or <strong className="text-white">Add to Home screen</strong> → <strong className="text-white">Install</strong>.
                   </span>
                 </li>
               </ol>
+            ) : (
+              <ol className="space-y-3.5 text-sm text-[#cbd5e1]">
+                <li className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    1
+                  </span>
+                  <span>
+                    Open the app link in <strong className="text-white">Safari</strong> browser on your iPhone.
+                  </span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <span>
+                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="w-3.5 h-3.5" /> Share</strong> button at the bottom of Safari.
+                  </span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-[#1e232c] text-[#ff7a1f] font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <span>
+                    Scroll down and tap <strong className="text-white inline-flex items-center gap-1"><PlusSquare className="w-3.5 h-3.5" /> Add to Home Screen</strong> → <strong className="text-white">Add</strong>.
+                  </span>
+                </li>
+              </ol>
+            )}
+
+            <div className="space-y-2.5 pt-1">
               <button
-                onClick={() => setShowIOSGuide(false)}
-                className="w-full min-h-[48px] rounded-xl bg-[#10b981] text-[#052e16] font-semibold text-sm hover:bg-[#0ea572] transition-colors"
+                type="button"
+                onClick={() => void handleCopyUrl()}
+                className="w-full min-h-[46px] rounded-xl bg-[#0e1116] border border-white/[0.12] hover:border-[#00c076]/50 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#00c076]" />
+                    <span className="text-[#00c076]">App Link Copied! Paste in Chrome / Safari</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-[#ff7a1f]" />
+                    <span>Copy App Link to Open in Chrome / Safari</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="w-full min-h-[48px] rounded-xl bg-[#ff6600] hover:bg-[#ff7a1f] text-white font-semibold text-sm transition-colors"
               >
                 Got it
               </button>
             </div>
           </div>
-        )}
-      </>
-    );
-  }
-
-  return null;
+        </div>
+      )}
+    </>
+  );
 };
